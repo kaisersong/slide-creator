@@ -571,6 +571,32 @@ def _title_markup(tag: str, class_name: str, title: str) -> str:
     return f'<{tag} class="{class_name} reveal title-balance {fit_classes}">{inner}</{tag}>'
 
 
+def _aurora_user_title_markup(tag: str, class_name: str, title: str) -> str:
+    # Reuse the actual title gate. Only line breaks change; no words are rewritten.
+    from validate_html import check_title_balance
+
+    cleaned = re.sub(r"\s+", " ", title or "").strip()
+    width = _title_visual_width(cleaned)
+    count = 2 if width <= 54 else 3
+    candidates = [_title_lines(cleaned)]
+    if width > 28 or len(candidates[0]) > 1:
+        candidates.append(_balanced_title_lines(cleaned, count))
+        if count == 2:
+            tokens = TITLE_TOKEN_RE.findall(cleaned)
+            breaks = sorted(range(1, len(tokens)), key=lambda i: abs(
+                _title_visual_width(_join_title_tokens(tokens[:i])) - _title_visual_width(_join_title_tokens(tokens[i:]))
+            ))
+            candidates.extend([_join_title_tokens(tokens[:i]), _join_title_tokens(tokens[i:])] for i in breaks)
+    original = _title_markup(tag, class_name, title)
+    for lines in candidates:
+        inner = "".join(f'<span class="title-line">{_escape(line)}</span>' for line in lines)
+        markup = f'<{tag} class="{class_name} reveal title-balance {" ".join(_title_fit_classes(title))}">{inner}</{tag}>'
+        soup = BeautifulSoup(f'<body data-preset="Aurora Mesh"><section class="slide">{markup}</section></body>', 'html.parser')
+        if check_title_balance(soup, "", [])[0]:
+            return markup
+    return original  # The unchanged real strict gate still rejects an unfixable title.
+
+
 def _dedupe(values: list[str]) -> list[str]:
     result: list[str] = []
     for value in values:
@@ -1854,6 +1880,138 @@ def _hydrate_demo_section(
     marker.string = f"demo-derived:{canonical_preset}"
     section.append(marker)
     return str(section)
+
+
+def _render_aurora_user_sections(specs: list[dict[str, Any]], brief: dict[str, Any]) -> str:
+    """Reuse Aurora's visual tokens while owning every user-content text slot.
+
+    Demo selectors are not an authoring schema. No demo text, invented numbers,
+    compacted fact strings or hidden note substitutes enter this branch.
+    """
+    sections = []
+    total = len(specs)
+    originals = brief["narrative"]["slides"]
+    used_layouts: list[str] = []
+    for index, projected in enumerate(specs):
+        spec = {**projected, **originals[index]}
+        role = str(spec.get("role", ""))
+        preferred = str(spec.get("preferred_layout_family", ""))
+        if index == 0:
+            layout = "hero"
+        elif index == total - 1:
+            layout = "close"
+        elif preferred in {"flow", "timeline", "workflow", "process"}:
+            layout = "flow"
+        elif preferred in {"comparison", "matrix", "split"}:
+            layout = "comparison"
+        else:
+            layout = ("evidence-grid", "evidence-panels", "evidence-trio")[index % 3]
+        if len(used_layouts) >= 2 and used_layouts[-2:] == [layout, layout]:
+            layout = "evidence-trio" if layout != "evidence-trio" else "evidence-panels"
+        used_layouts.append(layout)
+        # Keep all source-owned facts, including those beyond the old slot count.
+        facts = _dedupe([str(item) for item in spec.get("supporting_facts", [])])
+        numeric_facts = _dedupe([str(item) for item in spec.get("numeric_facts", [])])
+        if not facts:
+            facts = _dedupe([str(spec.get("explanation", "")), str(spec.get("key_point", ""))])
+        title = _aurora_user_title_markup("h1" if index == 0 else "h2", "aurora-title aurora-user-title profile-fit-title", str(spec.get("title", "")))
+        key_point = str(spec.get("key_point", ""))
+        explanation = str(spec.get("explanation", ""))
+        lead = f'<p class="aurora-subtitle aurora-user-lead">{_escape(key_point)}</p>'
+        if explanation and explanation != key_point and explanation != str(spec.get("title", "")):
+            lead += f'<p class="aurora-subtitle aurora-user-explanation">{_escape(explanation)}</p>'
+        items = "".join(f'<li class="aurora-card aurora-user-fact">{_escape(fact)}</li>' for fact in facts)
+        numbers = "".join(f'<li class="aurora-user-number">{_escape(fact)}</li>' for fact in numeric_facts)
+        numeric_strip = f'<ul class="aurora-user-numbers">{numbers}</ul>' if numbers else ""
+        sections.append(
+            f'<section class="slide profile-slide aurora-user-slide preset-aurora-mesh aurora-user-{layout}{" aurora-user-dense" if len(facts) > 8 else ""}{" aurora-user-source-dense" if brief.get("style", {}).get("visual_density") == "high" else ""}" id="slide-{index + 1}" '
+            f'aria-label="{_escape(role)}" data-export-role="{_escape(role)}" '
+            f'data-visual-family="aurora-{layout}" data-visual-signature="aurora-user-{layout}" '
+            f'data-notes="{_escape(str(projected.get("speaker_note", "")))}">'
+            '<div class="aurora-slide"><div class="aurora-content profile-content preset-aurora-mesh-content">'
+            f'<span class="aurora-badge">{index + 1:02d} / {total:02d}</span>'
+            f'{title}{lead}<div class="aurora-divider" aria-hidden="true"></div>'
+            f'<ul class="aurora-user-facts feat-grid">{items}</ul>'
+            f'{numeric_strip}'
+            '</div></div>'
+            f'<span class="slide-num-label">{index + 1:02d} / {total:02d}</span></section>'
+        )
+    return "\n\n".join(sections)
+
+
+AURORA_USER_CONTENT_CSS = """
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-slide {
+    width: 100%; height: 100%; padding: clamp(24px, 4vh, 48px) clamp(28px, 5vw, 80px);
+}
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-content {
+    width: min(100%, 1280px); max-width: min(100%, 1280px); text-align: left;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-slide#slide-6 .aurora-content {
+    max-width: min(100%, 1280px);
+}
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-user-title {
+    font-size: clamp(27px, 3.2vw, 48px); line-height: 1.12;
+    letter-spacing: -0.02em; margin: 14px 0 12px; max-width: 100%;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-user-lead,
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-user-explanation {
+    color: rgba(255,255,255,0.85); font-size: clamp(15px, 1.25vw, 20px);
+    line-height: 1.5; margin: 0 0 8px; max-width: 100%;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-divider {
+    margin: 14px 0; width: 100%;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-facts {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px; list-style: none; margin: 0; padding: 0;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-user-fact {
+    min-width: 0; margin: 0; padding: 11px 14px; color: rgba(255,255,255,0.92);
+    font-size: clamp(14px, 1.15vw, 18px); line-height: 1.45;
+    overflow-wrap: anywhere; font-family: var(--font-body);
+}
+body[data-preset="Aurora Mesh"] .aurora-user-dense .aurora-user-facts { gap: 8px; }
+body[data-preset="Aurora Mesh"] .aurora-user-dense .aurora-user-fact { padding: 8px 12px; }
+body[data-preset="Aurora Mesh"] .aurora-user-numbers {
+    display: flex; flex-wrap: wrap; gap: 6px 12px;
+    list-style: none; padding: 0; margin: 12px 0 0;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-number {
+    min-width: 0; max-width: 100%; padding: 4px 8px;
+    border: 1px solid rgba(0,245,196,0.25); border-radius: 6px;
+    color: rgba(255,255,255,0.92); font: 14px/1.45 var(--font-body);
+    overflow-wrap: anywhere;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-flow .aurora-user-fact {
+    border-left: 3px solid var(--accent); border-radius: 0 12px 12px 0;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-comparison .aurora-user-fact:nth-child(even) {
+    border-color: rgba(0,245,196,0.5);
+}
+body[data-preset="Aurora Mesh"] .aurora-user-evidence-panels .aurora-user-fact {
+    border-left: 3px solid var(--accent); border-radius: 0 12px 12px 0;
+    background: rgba(255,255,255,0.025);
+}
+body[data-preset="Aurora Mesh"] .aurora-user-evidence-trio .aurora-user-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+body[data-preset="Aurora Mesh"] .aurora-user-source-dense .aurora-user-facts {
+    display: block; columns: 2; column-gap: 12px;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-source-dense .aurora-user-fact {
+    break-inside: avoid; margin-bottom: 8px; padding: 8px 12px;
+}
+body[data-preset="Aurora Mesh"] .aurora-user-hero .aurora-user-title,
+body[data-preset="Aurora Mesh"] .aurora-user-close .aurora-user-title {
+    font-size: clamp(32px, 4vw, 60px);
+}
+@media (max-width: 768px) {
+    body[data-preset="Aurora Mesh"] .aurora-user-source-dense .aurora-user-facts { columns: 1; }
+    body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-user-facts { grid-template-columns: 1fr; }
+    body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-user-title { font-size: 26px; }
+    body[data-preset="Aurora Mesh"] .aurora-user-slide .aurora-slide { padding: 20px; }
+}
+""".strip()
 
 
 def _render_demo_derived_sections(
@@ -3214,17 +3372,22 @@ def build_preset_profile_payload(
     demo_path = _profile_demo_path(profile_spec, language)
     if demo_path is not None:
         css = _extract_demo_css(demo_path, profile_spec)
-        sections_html = _render_demo_derived_sections(
-            specs,
-            demo_path=demo_path,
-            layouts=layouts,
-            family=family,
-            canonical_preset=canonical_preset,
-            slug=slug,
-            profile_spec=profile_spec,
-            language=language,
-        )
-        renderer_source = f"demo-derived:{demo_path.name}"
+        if canonical_preset == "Aurora Mesh" and brief.get("deck", {}).get("deck_type") == "user-content":
+            sections_html = _render_aurora_user_sections(specs, brief)
+            css += "\n\n" + AURORA_USER_CONTENT_CSS
+            renderer_source = "aurora-source-content"
+        else:
+            sections_html = _render_demo_derived_sections(
+                specs,
+                demo_path=demo_path,
+                layouts=layouts,
+                family=family,
+                canonical_preset=canonical_preset,
+                slug=slug,
+                profile_spec=profile_spec,
+                language=language,
+            )
+            renderer_source = f"demo-derived:{demo_path.name}"
     else:
         sections = []
         for index, spec in enumerate(specs):

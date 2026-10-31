@@ -390,6 +390,11 @@ def _rendered_features(tmp_path: Path, preset: str):
 
 def _assert_demo_derived(packet: dict, preset: str) -> None:
     source = packet["body_data_attrs"].get("data-profile-renderer-source", "")
+    if preset == "Aurora Mesh" and source == "aurora-source-content":
+        # User text is now source-owned; canvas colors/fonts still come from
+        # the real Aurora demo and are independently compared below.
+        assert packet["renderer_strategy"] == "unified_profile"
+        return
     assert source.startswith("demo-derived:"), f"{preset} did not use demo-derived renderer: {source}"
 
 

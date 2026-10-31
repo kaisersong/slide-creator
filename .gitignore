@@ -63,6 +63,8 @@ scripts/*
 !scripts/preset_profile_specs.py
 !scripts/style_signature_eval.py
 !scripts/browser_geometry_qa.py
+!scripts/paginate_brief.py
+!scripts/extract_source_facts.py
 !scripts/preset_release_gate.py
 !docs/
 docs/*

@@ -1167,6 +1167,15 @@ def check_visual_variety(soup, content, warnings) -> tuple[bool, str]:
 
     def layout_signature(index, slide):
         section_classes = tuple(c for c in slide.get("class", []) if c != "slide")
+        if body and body.get('data-profile-renderer-source') == 'aurora-source-content':
+            # These classes select real Aurora CSS layouts; title font classes
+            # must not collapse a two-column flow and a three-column evidence page.
+            layouts = {'aurora-user-hero', 'aurora-user-close', 'aurora-user-flow',
+                       'aurora-user-comparison', 'aurora-user-evidence-grid',
+                       'aurora-user-evidence-panels', 'aurora-user-evidence-trio'}
+            actual = tuple(c for c in section_classes if c in layouts)
+            if actual:
+                return actual
         distinctive = sorted(
             cls for cls in slide_descendant_classes[index]
             if class_frequency.get(cls, 0) < shared_threshold
